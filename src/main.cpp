@@ -1,0 +1,129 @@
+#include <Geode/Geode.hpp>
+#include <Geode/modify/CreatorLayer.hpp>
+#include <Geode/modify/MenuLayer.hpp>
+#include <Geode/utils/file.hpp>
+#include <Geode/utils/web.hpp>
+#include <filesystem>
+#include <map>
+
+using namespace geode::prelude;
+
+namespace {
+struct Act {
+    std::string modId, on, menu, sprite, text;
+    std::string kind, userId, title, message, url;
+};
+std::vector<Act> g_acts;
+std::map<std::string, int64_t> g_settings; // "modId/settingId" -> default value
+bool g_loaded = false;
+
+std::string S(matjson::Value v, char const* key, std::string def = "") {
+    return v[key].asString().unwrapOr(def);
+}
+
+int64_t resolveId(Act const& a) {
+    if (!a.userId.empty() && a.userId[0] == '@') {
+        auto key = a.modId + "/" + a.userId.substr(1);
+        auto def = g_settings.count(key) ? g_settings[key] : 0;
+        return Mod::get()->getSavedValue<int64_t>(key, def);
+    }
+    try { return std::stoll(a.userId); } catch (...) { return 0; }
+}
+
+void loadFile(std::filesystem::path const& p) {
+    auto txt = file::readString(p);
+    if (!txt.isOk()) { log::warn("ModTS: cannot read {}", p.string()); return; }
+    auto parsed = matjson::parse(txt.unwrap());
+    if (!parsed.isOk()) { log::warn("ModTS: invalid JSON in {}", p.string()); return; }
+    auto root = parsed.unwrap();
+    if (root["modts"].asInt().unwrapOr(0) != 1) { log::warn("ModTS: {} is not modts v1", p.string()); return; }
+    auto modId = S(root, "id", p.stem().string());
+
+    for (auto s : root["settings"].asArray().unwrapOr(std::vector<matjson::Value>{})) {
+        g_settings[modId + "/" + S(s, "id")] = s["default"].asInt().unwrapOr(0);
+    }
+    for (auto a : root["actions"].asArray().unwrapOr(std::vector<matjson::Value>{})) {
+        if (S(a, "do") != "addButton") continue;
+        Act x;
+        x.modId = modId;
+        x.on = S(a, "on");
+        x.menu = S(a, "menu");
+        x.sprite = S(a, "sprite", "GJ_button_01.png");
+        x.text = S(a, "text", "Mod");
+        auto c = a["onClick"];
+        x.kind = S(c, "do");
+        x.userId = c["userId"].isString() ? S(c, "userId") : std::to_string(c["userId"].asInt().unwrapOr(0));
+        x.title = S(c, "title", "ModTS");
+        x.message = S(c, "message");
+        x.url = S(c, "url");
+        g_acts.push_back(x);
+    }
+    log::info("ModTS: loaded {}", p.filename().string());
+}
+
+void loadAll() {
+    if (g_loaded) return;
+    g_loaded = true;
+    std::vector<std::filesystem::path> dirs_ = {
+        dirs::getGameDir() / "modts",
+        Mod::get()->getSaveDir() / "modts"
+    };
+    for (auto& d : dirs_) {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(d, ec)) continue;
+        for (auto& e : std::filesystem::directory_iterator(d, ec)) {
+            if (e.path().extension() == ".modts") loadFile(e.path());
+        }
+    }
+}
+
+void runClick(int i) {
+    if (i < 0 || i >= (int)g_acts.size()) return;
+    auto& a = g_acts[i];
+    if (a.kind == "openUserLevels") {
+        auto obj = GJSearchObject::create(SearchType::UsersLevels, std::to_string(resolveId(a)));
+        CCDirector::get()->pushScene(CCTransitionFade::create(0.5f, LevelBrowserLayer::scene(obj)));
+    } else if (a.kind == "openProfile") {
+        ProfilePage::create((int)resolveId(a), false)->show();
+    } else if (a.kind == "showPopup") {
+        FLAlertLayer::create(a.title.c_str(), a.message, "OK")->show();
+    } else if (a.kind == "openURL") {
+        if (a.url.rfind("https://", 0) == 0) web::openLinkInBrowser(a.url);
+    }
+}
+
+void addButtons(CCNode* layer, std::string const& trigger, SEL_MenuHandler cb, CCObject* target) {
+    for (int i = 0; i < (int)g_acts.size(); i++) {
+        auto& a = g_acts[i];
+        if (a.on != trigger) continue;
+        auto menu = layer->getChildByID(a.menu);
+        if (!menu) continue;
+        auto spr = ButtonSprite::create(a.text.c_str(), 120, true, "goldFont.fnt", a.sprite.c_str(), 30.f, 0.8f);
+        auto btn = CCMenuItemSpriteExtra::create(spr, target, cb);
+        btn->setTag(i);
+        btn->setID(fmt::format("{}/btn-{}", a.modId, i));
+        menu->addChild(btn);
+        menu->updateLayout();
+    }
+}
+}
+
+class $modify(ModtsCreator, CreatorLayer) {
+    bool init() {
+        if (!CreatorLayer::init()) return false;
+        loadAll();
+        addButtons(this, "CreatorLayer.init", menu_selector(ModtsCreator::onModts), this);
+        return true;
+    }
+    void onModts(CCObject* s) { runClick(static_cast<CCNode*>(s)->getTag()); }
+};
+
+class $modify(ModtsMenu, MenuLayer) {
+    bool init() {
+        if (!MenuLayer::init()) return false;
+        loadAll();
+        addButtons(this, "MenuLayer.init", menu_selector(ModtsMenu::onModts), this);
+        return true;
+    }
+    void onModts(CCObject* s) { runClick(static_cast<CCNode*>(s)->getTag()); }
+};

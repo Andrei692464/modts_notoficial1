@@ -1,0 +1,17 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"win": "2.2091",
+		"android": "2.2091",
+		"mac": "2.2091",
+		"ios": "2.2091"
+	},
+	"id": "modts.runtime",
+	"name": "ModTS Runtime",
+	"version": "v0.1.0",
+	"developer": "ModTS",
+	"description": "Incarca fisiere .modts din folderul modts si adauga butoanele definite in ele.",
+	"dependencies": {
+		"geode.node-ids": ">=v1.23.3"
+	}
+}
