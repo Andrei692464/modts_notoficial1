@@ -3,7 +3,6 @@
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
-#include <filesystem>
 #include <map>
 
 using namespace geode::prelude;
@@ -30,14 +29,15 @@ int64_t resolveId(Act const& a) {
     try { return std::stoll(a.userId); } catch (...) { return 0; }
 }
 
-void loadFile(std::filesystem::path const& p) {
+void loadFile(auto const& p) {
+    auto pathStr = string::pathToString(p);
     auto txt = file::readString(p);
-    if (!txt.isOk()) { log::warn("ModTS: cannot read {}", p.string()); return; }
+    if (!txt.isOk()) { log::warn("ModTS: cannot read {}", pathStr); return; }
     auto parsed = matjson::parse(txt.unwrap());
-    if (!parsed.isOk()) { log::warn("ModTS: invalid JSON in {}", p.string()); return; }
+    if (!parsed.isOk()) { log::warn("ModTS: invalid JSON in {}", pathStr); return; }
     auto root = parsed.unwrap();
-    if (root["modts"].asInt().unwrapOr(0) != 1) { log::warn("ModTS: {} is not modts v1", p.string()); return; }
-    auto modId = S(root, "id", p.stem().string());
+    if (root["modts"].asInt().unwrapOr(0) != 1) { log::warn("ModTS: {} is not modts v1", pathStr); return; }
+    auto modId = S(root, "id", "unknown.mod");
 
     for (auto s : root["settings"].asArray().unwrapOr(std::vector<matjson::Value>{})) {
         g_settings[modId + "/" + S(s, "id")] = s["default"].asInt().unwrapOr(0);
@@ -58,23 +58,26 @@ void loadFile(std::filesystem::path const& p) {
         x.url = S(c, "url");
         g_acts.push_back(x);
     }
-    log::info("ModTS: loaded {}", p.filename().string());
+    log::info("ModTS: loaded {}", pathStr);
+}
+
+void loadDir(auto const& d) {
+    auto list = file::readDirectory(d);
+    if (!list.isOk()) return;
+    auto entries = list.unwrap();
+    for (auto const& e : entries) {
+        auto name = string::pathToString(e);
+        if (name.size() > 6 && name.substr(name.size() - 6) == ".modts") loadFile(e);
+    }
 }
 
 void loadAll() {
     if (g_loaded) return;
     g_loaded = true;
-    std::vector<std::filesystem::path> dirs_ = {
-        dirs::getGameDir() / "modts",
-        Mod::get()->getSaveDir() / "modts"
-    };
-    for (auto& d : dirs_) {
-        std::error_code ec;
-        if (!std::filesystem::is_directory(d, ec)) continue;
-        for (auto& e : std::filesystem::directory_iterator(d, ec)) {
-            if (e.path().extension() == ".modts") loadFile(e.path());
-        }
-    }
+    auto d1 = dirs::getGameDir() / "modts";
+    auto d2 = Mod::get()->getSaveDir() / "modts";
+    loadDir(d1);
+    loadDir(d2);
 }
 
 void runClick(int i) {
