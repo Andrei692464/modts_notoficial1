@@ -30,7 +30,7 @@ int64_t resolveId(Act const& a) {
 }
 
 void loadFile(auto const& p) {
-    auto pathStr = string::pathToString(p);
+    auto pathStr = p.string();
     auto txt = file::readString(p);
     if (!txt.isOk()) { log::warn("ModTS: cannot read {}", pathStr); return; }
     auto parsed = matjson::parse(txt.unwrap());
@@ -39,10 +39,15 @@ void loadFile(auto const& p) {
     if (root["modts"].asInt().unwrapOr(0) != 1) { log::warn("ModTS: {} is not modts v1", pathStr); return; }
     auto modId = S(root, "id", "unknown.mod");
 
-    for (auto s : root["settings"].asArray().unwrapOr(std::vector<matjson::Value>{})) {
-        g_settings[modId + "/" + S(s, "id")] = s["default"].asInt().unwrapOr(0);
+    auto settingsArr = root["settings"].asArray();
+    if (settingsArr.isOk()) {
+        for (auto const& s : settingsArr.unwrap()) {
+            g_settings[modId + "/" + S(s, "id")] = s["default"].asInt().unwrapOr(0);
+        }
     }
-    for (auto a : root["actions"].asArray().unwrapOr(std::vector<matjson::Value>{})) {
+    auto actionsArr = root["actions"].asArray();
+    if (!actionsArr.isOk()) return;
+    for (auto const& a : actionsArr.unwrap()) {
         if (S(a, "do") != "addButton") continue;
         Act x;
         x.modId = modId;
@@ -66,7 +71,7 @@ void loadDir(auto const& d) {
     if (!list.isOk()) return;
     auto entries = list.unwrap();
     for (auto const& e : entries) {
-        auto name = string::pathToString(e);
+        auto name = e.string();
         if (name.size() > 6 && name.substr(name.size() - 6) == ".modts") loadFile(e);
     }
 }
